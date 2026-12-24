@@ -1,0 +1,50 @@
+from PyQt6.QtWidgets import QMainWindow
+from PyQt6.QtGui import QPixmap
+
+from ui.ui_about import Ui_MainWindow
+from tools.qtools import clickable
+from tools.utils import goto
+from assets import twitter_icon, linkedin_icon, github_icon, reddit_icon, app_icon
+from constants import VERSION
+
+class About(QMainWindow, Ui_MainWindow):
+    def __init__(self, myshark, icon):
+        super().__init__()
+        self.myshark = myshark
+
+        # Setup UI
+        self.icon = icon
+        self.setWindowIcon(icon)
+        self.setupUi(self)
+        self.setFixedSize(self.size())
+
+        self.social_labels = [
+            (self.lblAppIcon,  app_icon,      self.github_app),
+            (self.lblTwitter,  twitter_icon,  self.twitter),
+            (self.lblLinkedIn, linkedin_icon, self.linkedin),
+            (self.lblGitHub,   github_icon,   self.github),
+            (self.lblReddit,   reddit_icon,   self.reddit)
+        ]
+
+        for lbl, icon, url in self.social_labels:
+            clickable(lbl).connect(url)
+            self.setImage(lbl, icon)
+
+        self.lblAppName.setText(f'MyShark v{VERSION}')
+        self.lblMyName.setText('Khaled El-Morshedy')
+        self.lblNickName.setText('(elmoiv)')
+    
+    def showEvent(self, event):
+        self.setStyleSheet(self.myshark.styleSheet())
+        event.accept()
+    
+    def setImage(self, label, icon):
+        pix = QPixmap()
+        pix.loadFromData(icon)
+        label.setPixmap(pix)
+
+    twitter    = lambda self: goto('https://twitter.com/___xpy___')
+    linkedin   = lambda self: goto('https://www.linkedin.com/in/elmoiv/')
+    github     = lambda self: goto('https://github.com/elmoiv')
+    reddit     = lambda self: goto('https://www.reddit.com/user/elmoiv')
+    github_app = lambda self: goto('https://github.com/elmoiv/elmocut')
