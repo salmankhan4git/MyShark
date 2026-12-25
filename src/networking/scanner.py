@@ -1,4 +1,4 @@
-from concurrent.futures.thread import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from time import sleep
 from threading import Lock
 from networking.nicknames import Nicknames
@@ -14,7 +14,7 @@ class Scanner():
         self.parent = _parent
         self.iface = get_default_iface()
         self.device_count = 25
-        self.max_threads = 8
+        self.max_threads = 48
         self.__ping_done = 0
         self.__ping_lock = Lock()
         self.__ping_responses = set()
@@ -175,61 +175,84 @@ class Scanner():
         }
         self.devices_appender(list(responses_by_mac.values()))
     
-    def _batch_arp_scan(self, ips):
+    def _batch_arp_scan(self, ips, passes=3, chunk_size=48, chunk_gap=0.05, pass_gap=0.3):
+        """
+        Send targeted Scapy ARP requests in small chunks instead of one huge
+        burst. A single srp() call carrying 200+ requests at once loses many
+        replies on real Wi-Fi (AP/Npcap buffering can't keep up) — chunking
+        plus multiple passes catches devices the previous single-burst
+        version consistently missed.
+        """
         target_ips = list(ips)
         responses_by_mac = {}
 
-        for attempt in range(2):
+        if not target_ips:
+            return []
+
+        for attempt in range(passes):
             if attempt:
-                sleep(.3)
+                sleep(pass_gap)
 
-            arp_requests = [
-                Ether(dst='ff:ff:ff:ff:ff:ff') / ARP(pdst=ip)
-                for ip in target_ips
-            ]
-            arp_responses, _ = srp(
-                arp_requests,
-                iface=self.iface.name,
-                verbose=0,
-                timeout=2.5
-            )
+            for start in range(0, len(target_ips), chunk_size):
+                chunk = target_ips[start:start + chunk_size]
+                arp_requests = [
+                    Ether(dst='ff:ff:ff:ff:ff:ff') / ARP(pdst=ip)
+                    for ip in chunk
+                ]
+                arp_responses, _ = srp(
+                    arp_requests,
+                    iface=self.iface.name,
+                    verbose=0,
+                    timeout=2.5
+                )
 
-            for _, response in arp_responses:
-                ip, mac = response[ARP].psrc, response[ARP].hwsrc
-                responses_by_mac[good_mac(mac)] = (ip, mac)
+                for _, response in arp_responses:
+                    ip, mac = response[ARP].psrc, response[ARP].hwsrc
+                    responses_by_mac[good_mac(mac)] = (ip, mac)
+
+                if chunk_gap:
+                    sleep(chunk_gap)
 
         return list(responses_by_mac.values())
 
     def arp_scan(self):
         """
-        Scan using targeted Scapy ARP requests
+        Fast scan: targeted, chunked Scapy ARP requests only (no ICMP).
         """
         self.init()
-
         self.generate_ips()
         self.devices_appender(self._batch_arp_scan(self.ips))
 
     def ping_scan(self):
         """
-        Ping all devices at once [CPU Killing function]
-           (All Threads will run at the same tine)
+        Thorough scan: ICMP-ping every host first. A device that replies to
+        ping forces Windows' own network stack to ARP-resolve it, which
+        populates the OS ARP cache far more reliably than a Scapy broadcast
+        burst. arping_cache() (called right after this by the caller) then
+        reads that OS cache to get MACs for everything that answered.
+        Any host that stayed silent on ICMP (some devices/firewalls block
+        it) still gets one chunked ARP pass as a fallback so it isn't lost.
         """
         self.init()
         self.generate_ips()
+
+        self.__ping_responses = set()
+        self.__ping_done = 0
+
+        total = len(self.ips)
         self.qt_progress_signal(0)
-        self.__ping_arp_results = self._batch_arp_scan(self.ips)
-        self.qt_progress_signal(self.device_count)
-        
-        return True
-    
-    @threaded
-    def ping_thread_pool(self):
-        """
-        Control maximum threads running at once
-        """
+
         with ThreadPoolExecutor(self.max_threads) as executor:
-            for ip in self.ips:
-                executor.submit(self.ping, ip)
+            futures = [executor.submit(self.ping, ip) for ip in self.ips]
+            for done, _ in enumerate(as_completed(futures), start=1):
+                self.qt_progress_signal(int(done / total * self.device_count))
+
+        unanswered = [ip for ip in self.ips if ip not in self.__ping_responses]
+        self.__ping_arp_results = self._batch_arp_scan(unanswered) if unanswered else []
+
+        self.qt_progress_signal(self.device_count)
+
+        return True
 
     def ping(self, ip):
         """

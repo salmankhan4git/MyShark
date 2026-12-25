@@ -53,7 +53,7 @@ if __name__ == "__main__":
         GUI.killer.iface = GUI.scanner.iface
         GUI.sync_ip_forwarding_state()
         GUI.scanner.flush_arp()
-        GUI.scanEasy()
+        GUI.scanHard()
         GUI.UpdateThread_Starter()
         # Bring window to top on startup
         GUI.activateWindow()

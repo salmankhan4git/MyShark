@@ -12,7 +12,7 @@ class Killer:
         self.storage: dict[str, Device] = {}
 
     @threaded
-    def kill(self, victim: Device, wait_after=1):
+    def kill(self, victim: Device, wait_after=0.4):
         """
         Spoofing victim - ARP poisoning
         """
